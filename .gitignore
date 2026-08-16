@@ -1,0 +1,4 @@
+dist/PersonalVI.Debug.exe
+dist/PersonalVI.Debug.pdb
+*.user
+*.suo
