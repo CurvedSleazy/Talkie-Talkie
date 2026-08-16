@@ -19,7 +19,7 @@ if (-not $speechAssembly) { throw 'System.Speech is not installed on this Window
 & $compiler /nologo /target:winexe /platform:anycpu /optimize+ `
     "/out:$outputFile" "/win32manifest:$manifestFile" `
     /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll `
-    /reference:System.Windows.Forms.dll /reference:System.Net.Http.dll "/reference:$speechAssembly" `
+    /reference:System.Windows.Forms.dll /reference:System.Net.Http.dll /reference:System.Security.dll "/reference:$speechAssembly" `
     "$sourceFile"
 
 if ($LASTEXITCODE -ne 0) { throw "Compilation failed with exit code $LASTEXITCODE." }
