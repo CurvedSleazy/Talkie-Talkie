@@ -4,13 +4,16 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Media;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Speech.Synthesis;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml;
+using SemaphoreSlim = System.Threading.SemaphoreSlim;
 
 namespace PersonalVI
 {
@@ -30,7 +33,8 @@ namespace PersonalVI
         private const int CollapsedWidth = 210;
         private const int CollapsedHeight = 52;
         private const int ExpandedWidth = 380;
-        private const int ExpandedHeight = 445;
+        private const int ExpandedHeight = 462;
+        private const string ElevenVoiceId = "kOpuDwfvBvPUcXMB4e5I";
         private readonly Color PanelColor = Color.FromArgb(11, 25, 36);
         private readonly Color Accent = Color.FromArgb(60, 210, 255);
         private readonly SpeechSynthesizer voice = new SpeechSynthesizer();
@@ -38,6 +42,8 @@ namespace PersonalVI
         private readonly Timer clockTimer = new Timer();
         private readonly List<ViTimer> timers = new List<ViTimer>();
         private readonly HttpClient http = new HttpClient();
+        private readonly SemaphoreSlim speechGate = new SemaphoreSlim(1, 1);
+        private readonly Random personality = new Random();
         private readonly string stateDirectory;
         private Label titleLabel;
         private Label statusLabel;
@@ -189,11 +195,15 @@ namespace PersonalVI
             };
             Controls.Add(activity);
 
-            muteButton = MakeButton("MUTE VOICE", 16, 377, 108);
+            Button voiceSetup = MakeButton("VESPER VOICE SETUP", 16, 377, 347);
+            voiceSetup.Click += ConfigureCloudVoice;
+            Controls.Add(voiceSetup);
+
+            muteButton = MakeButton("MUTE VOICE", 16, 414, 108);
             muteButton.Click += ToggleMute;
-            Button collapse = MakeButton("COLLAPSE", 132, 377, 108);
+            Button collapse = MakeButton("COLLAPSE", 132, 414, 108);
             collapse.Click += ToggleExpanded;
-            Button exit = MakeButton("EXIT", 248, 377, 115);
+            Button exit = MakeButton("EXIT", 248, 414, 115);
             exit.Click += delegate { Close(); };
             Controls.Add(muteButton);
             Controls.Add(collapse);
@@ -201,6 +211,7 @@ namespace PersonalVI
 
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("Open controls", null, delegate { SetExpanded(true); });
+            menu.Items.Add("Configure Vesper voice", null, ConfigureCloudVoice);
             menu.Items.Add("Mute / unmute", null, ToggleMute);
             menu.Items.Add("Exit VI", null, delegate { Close(); });
             ContextMenuStrip = menu;
@@ -276,7 +287,10 @@ namespace PersonalVI
             DateTime due = DateTime.Now.AddMinutes(minutes);
             timers.Add(new ViTimer(name, due));
             Log(name + " set for " + due.ToString("h:mm:ss tt") + ".");
-            Speak("Acknowledged. " + name + " set for " + FriendlyDuration(TimeSpan.FromMinutes(minutes)) + ".");
+            Speak(Choose(
+                "Acknowledged. " + name + " is set for " + FriendlyDuration(TimeSpan.FromMinutes(minutes)) + ".",
+                "Consider it handled, darling. " + name + " will conclude in " + FriendlyDuration(TimeSpan.FromMinutes(minutes)) + ".",
+                "Naturally. I have scheduled " + name + " for " + FriendlyDuration(TimeSpan.FromMinutes(minutes)) + "."));
         }
 
         private void ClockTick(object sender, EventArgs e)
@@ -287,7 +301,10 @@ namespace PersonalVI
             {
                 timers.Remove(timer);
                 Log(timer.Name + " elapsed.");
-                Speak("Attention. Your " + timer.Name + " has elapsed.");
+                Speak(Choose(
+                    "Attention. Your " + timer.Name + " has elapsed.",
+                    "Darling, your " + timer.Name + " has elapsed. Precisely as scheduled.",
+                    "Your " + timer.Name + " is complete. Do try to keep up."));
                 FlashWindow();
             }
             if (!expanded && timers.Count > 0)
@@ -317,7 +334,10 @@ namespace PersonalVI
                 string response = await http.GetStringAsync(url);
                 response = SanitizeForSpeech(response, 300).Replace("+", " ");
                 Log("Weather: " + response);
-                Speak("Weather update. " + response + ".");
+                Speak(Choose(
+                    "Weather update. " + response + ".",
+                    "Your weather briefing, darling. " + response + ".",
+                    "I have reviewed the weather. " + response + ". Plan accordingly."));
             }
             catch (Exception ex) { ReportNetworkFailure("weather", ex); }
             finally
@@ -368,7 +388,10 @@ namespace PersonalVI
                 }
                 if (headlines.Count == 0) throw new InvalidDataException("The news feed returned no headlines.");
                 Log("BBC World: " + string.Join(" | ", headlines.ToArray()));
-                StringBuilder briefing = new StringBuilder("World news briefing from B B C. ");
+                StringBuilder briefing = new StringBuilder(Choose(
+                    "World news briefing from B B C. ",
+                    "I have prepared your world news briefing from B B C. ",
+                    "The headlines, neatly arranged for you, from B B C. "));
                 for (int i = 0; i < headlines.Count; i++) briefing.Append("Headline ").Append(i + 1).Append(". ").Append(headlines[i]).Append(". ");
                 Speak(briefing.ToString());
             }
@@ -383,7 +406,10 @@ namespace PersonalVI
                 DriveInfo drive = DriveInfo.GetDrives().FirstOrDefault(d => d.IsReady && d.Name.Equals(Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase));
                 string disk = drive == null ? "Disk status unavailable" : Math.Round(drive.AvailableFreeSpace / 1073741824.0) + " gigabytes free on the system drive";
                 TimeSpan uptime = TimeSpan.FromMilliseconds(Environment.TickCount & Int32.MaxValue);
-                string message = "System status. " + disk + ". Uptime is " + FriendlyDuration(uptime) + ".";
+                string message = Choose(
+                    "System status. " + disk + ". Uptime is " + FriendlyDuration(uptime) + ".",
+                    "Everything is behaving itself. " + disk + ". Uptime is " + FriendlyDuration(uptime) + ".",
+                    "As expected, your system is under control. " + disk + ". Uptime is " + FriendlyDuration(uptime) + ".");
                 Log(message);
                 Speak(message);
             }
@@ -399,11 +425,146 @@ namespace PersonalVI
             SavePrivateSettings();
         }
 
-        private void Speak(string text)
+        private async void Speak(string text)
         {
             if (muted) return;
+            string key = LoadProtectedApiKey();
+            if (!string.IsNullOrWhiteSpace(key))
+            {
+                await speechGate.WaitAsync();
+                try
+                {
+                    await SpeakWithElevenLabs(text, key);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Log("Vesper cloud voice unavailable; using Windows voice. " + ex.Message);
+                }
+                finally { speechGate.Release(); }
+            }
             try { voice.SpeakAsync(text); }
             catch (Exception ex) { Log("Speech error: " + ex.Message); }
+        }
+
+        private async Task SpeakWithElevenLabs(string text, string apiKey)
+        {
+            string endpoint = "https://api.elevenlabs.io/v1/text-to-speech/" + ElevenVoiceId + "?output_format=pcm_22050";
+            string body = "{\"text\":\"" + JsonEscape(text) + "\",\"model_id\":\"eleven_flash_v2_5\",\"language_code\":\"en\",\"voice_settings\":{\"stability\":0.62,\"similarity_boost\":0.78,\"style\":0.18,\"use_speaker_boost\":true}}";
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, endpoint))
+            {
+                request.Headers.Add("xi-api-key", apiKey);
+                request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                using (HttpResponseMessage response = await http.SendAsync(request))
+                {
+                    byte[] pcm = await response.Content.ReadAsByteArrayAsync();
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        string detail = Encoding.UTF8.GetString(pcm);
+                        throw new InvalidOperationException("HTTP " + (int)response.StatusCode + ": " + SanitizeForSpeech(detail, 160));
+                    }
+                    byte[] wav = WrapPcmAsWav(pcm, 22050, 1, 16);
+                    await Task.Run(delegate
+                    {
+                        using (MemoryStream stream = new MemoryStream(wav))
+                        using (SoundPlayer player = new SoundPlayer(stream)) player.PlaySync();
+                    });
+                }
+            }
+        }
+
+        private void ConfigureCloudVoice(object sender, EventArgs e)
+        {
+            using (Form dialog = new Form())
+            {
+                dialog.Text = "Vesper voice setup";
+                dialog.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dialog.StartPosition = FormStartPosition.CenterParent;
+                dialog.ClientSize = new Size(440, 185);
+                dialog.MaximizeBox = false;
+                dialog.MinimizeBox = false;
+                Label info = new Label
+                {
+                    Text = "Enter an ElevenLabs API key. It is encrypted for your Windows account and never written to the repository. Leave blank and save to return to the Windows voice.",
+                    Location = new Point(16, 15),
+                    Size = new Size(405, 52)
+                };
+                TextBox keyBox = new TextBox
+                {
+                    UseSystemPasswordChar = true,
+                    Location = new Point(16, 73),
+                    Size = new Size(405, 25),
+                    Text = string.IsNullOrEmpty(LoadProtectedApiKey()) ? "" : "unchanged"
+                };
+                Button save = new Button { Text = "Save", Location = new Point(255, 120), Size = new Size(80, 30), DialogResult = DialogResult.OK };
+                Button cancel = new Button { Text = "Cancel", Location = new Point(341, 120), Size = new Size(80, 30), DialogResult = DialogResult.Cancel };
+                dialog.Controls.AddRange(new Control[] { info, keyBox, save, cancel });
+                dialog.AcceptButton = save;
+                dialog.CancelButton = cancel;
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                {
+                    if (keyBox.Text != "unchanged") SaveProtectedApiKey(keyBox.Text.Trim());
+                    Log(string.IsNullOrEmpty(LoadProtectedApiKey()) ? "Windows voice selected." : "Vesper cloud voice configured.");
+                }
+            }
+        }
+
+        private string ApiKeyPath { get { return Path.Combine(stateDirectory, "elevenlabs.key"); } }
+
+        private string LoadProtectedApiKey()
+        {
+            try
+            {
+                if (!File.Exists(ApiKeyPath)) return "";
+                byte[] protectedBytes = Convert.FromBase64String(File.ReadAllText(ApiKeyPath));
+                return Encoding.UTF8.GetString(ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser));
+            }
+            catch { return ""; }
+        }
+
+        private void SaveProtectedApiKey(string apiKey)
+        {
+            Directory.CreateDirectory(stateDirectory);
+            if (string.IsNullOrEmpty(apiKey))
+            {
+                if (File.Exists(ApiKeyPath)) File.Delete(ApiKeyPath);
+                return;
+            }
+            byte[] protectedBytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(apiKey), null, DataProtectionScope.CurrentUser);
+            File.WriteAllText(ApiKeyPath, Convert.ToBase64String(protectedBytes));
+        }
+
+        private string Choose(params string[] lines) { return lines[personality.Next(lines.Length)]; }
+
+        private static string JsonEscape(string value)
+        {
+            if (value == null) return "";
+            return value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
+        }
+
+        private static byte[] WrapPcmAsWav(byte[] pcm, int sampleRate, short channels, short bitsPerSample)
+        {
+            using (MemoryStream output = new MemoryStream())
+            using (BinaryWriter writer = new BinaryWriter(output))
+            {
+                short blockAlign = (short)(channels * bitsPerSample / 8);
+                int bytesPerSecond = sampleRate * blockAlign;
+                writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+                writer.Write(36 + pcm.Length);
+                writer.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+                writer.Write(16);
+                writer.Write((short)1);
+                writer.Write(channels);
+                writer.Write(sampleRate);
+                writer.Write(bytesPerSecond);
+                writer.Write(blockAlign);
+                writer.Write(bitsPerSample);
+                writer.Write(Encoding.ASCII.GetBytes("data"));
+                writer.Write(pcm.Length);
+                writer.Write(pcm);
+                writer.Flush();
+                return output.ToArray();
+            }
         }
 
         private void Log(string message)
@@ -491,6 +652,7 @@ namespace PersonalVI
             voice.SpeakAsyncCancelAll();
             voice.Dispose();
             http.Dispose();
+            speechGate.Dispose();
             base.OnFormClosing(e);
         }
 
